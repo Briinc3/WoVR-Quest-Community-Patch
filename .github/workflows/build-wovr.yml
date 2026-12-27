@@ -1,0 +1,72 @@
+name: Build WoVR Controller Fix
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - coa-vr-controller-fix
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v3
+
+      - name: Download OpenVR SDK
+        run: |
+          git clone --depth 1 --branch v2.15.6 https://github.com/ValveSoftware/openvr.git openvr
+
+      - name: Restore NuGet dependencies
+        run: |
+          nuget restore dxProxyWoVR/packages.config -PackagesDirectory packages -NonInteractive
+
+      - name: Build WoVR x86
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:GITHUB_WORKSPACE "out"
+
+          msbuild dxProxyWoVR.sln /m `
+            /p:Configuration=Release `
+            /p:Platform=Win32 `
+            /p:CharacterSet=MultiByte `
+            "/p:OutDir=$out"
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "MSBuild failed"
+          }
+
+      - name: Verify 32-bit DLL
+        shell: pwsh
+        run: |
+          $dll = "out/d3d9.dll"
+          if (!(Test-Path $dll)) {
+            throw "d3d9.dll not found"
+          }
+
+          $bytes = [IO.File]::ReadAllBytes(
+            (Resolve-Path $dll).Path
+          )
+
+          $offset = [BitConverter]::ToInt32($bytes, 0x3c)
+          $machine = [BitConverter]::ToUInt16($bytes, $offset + 4)
+
+          if ($machine -ne 0x014c) {
+            throw "DLL is not x86"
+          }
+
+          Get-FileHash $dll -Algorithm SHA256
+
+      - name: Upload DLL
+        uses: actions/upload-artifact@v4
+        with:
+          name: WoVR-controller-fix-x86
+          path: out/d3d9.dll
+          if-no-files-found: error
