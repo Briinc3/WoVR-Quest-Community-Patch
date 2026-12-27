@@ -2563,12 +2563,11 @@ void RunControllerGame()
     static int curFrameDelay = 0;
     static int mouseOverTargetOld = 0;
     static bool bumperPressed = false;
-    static bool rightTriggerBackpack = false;
+    enum class RightTriggerMode { Idle, Tap, Map, UiDrag, WaitRelease };
+    static RightTriggerMode rightTriggerMode = RightTriggerMode::Idle;
     static bool leftTriggerL = false;
     static bool leftTriggerR = false;
     static int leftTriggerMode = 0;
-    static bool mouseButtonDownL = false;
-    static bool mouseButtonDownR = false;
     static bool lxRunning = false;
     static bool moveFwd = false;
     static bool moveBack = false;
@@ -2911,59 +2910,64 @@ void RunControllerGame()
         }
 
 
-        if (vr::VRInput()->GetAnalogActionData(input.game.right_trigger, &analogActionData, sizeof(analogActionData), vr::k_ulInvalidInputValueHandle) == vr::VRInputError_None && analogActionData.bActive == true)
+        // The physical trigger selects its action once, on press.
+        // Releasing/changing a grip while the trigger is held must not
+        // generate a different click, nor leave a mouse button held down.
+        bool triggerActive =
+            vr::VRInput()->GetAnalogActionData(input.game.right_trigger,
+                &analogActionData, sizeof(analogActionData),
+                vr::k_ulInvalidInputValueHandle) == vr::VRInputError_None
+            && analogActionData.bActive;
+
+        if (!triggerActive || analogActionData.x <= 0.20f)
         {
-            int var = 0;
+            if (rightTriggerMode == RightTriggerMode::Map)
+                setKeyUp((unsigned int)'M');
+            else if (rightTriggerMode == RightTriggerMode::UiDrag)
+                mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+
+            // When tracking/input is lost mid-press, wait for a real
+            // release before allowing another action.
+            if (triggerActive)
+                rightTriggerMode = RightTriggerMode::Idle;
+            else if (rightTriggerMode != RightTriggerMode::Idle)
+                rightTriggerMode = RightTriggerMode::WaitRelease;
+        }
+        else if (analogActionData.x > 0.25f &&
+                 rightTriggerMode == RightTriggerMode::Idle)
+        {
             if (bumperPressedL)
             {
-                if (analogActionData.x > 0.25f && rightTriggerBackpack == false)
-                {
-                    rightTriggerBackpack = true;
-                    setKeyDown((unsigned int)'M');
-                }
-                else if (analogActionData.x <= 0.25f && rightTriggerBackpack == true)
-                {
-                    rightTriggerBackpack = false;
-                    setKeyUp((unsigned int)'M');
-                }
+                rightTriggerMode = RightTriggerMode::Map;
+                setKeyDown((unsigned int)'M');
             }
             else if (bumperPressedR)
             {
-                if (analogActionData.x > 0.25f && mouseButtonDownR == false)
-                {
-                    mouseButtonDownR = true;
-                    mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
-                }
-                else if (analogActionData.x <= 0.25f && mouseButtonDownR == true)
-                {
-                    mouseButtonDownR = false;
-                    mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
-                }
+                // Interaction click, not a sustained mouse-look drag.
+                rightTriggerMode = RightTriggerMode::Tap;
+                mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
+                mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
             }
             else
             {
-                if (mouseButtonDownR)
+                rightTriggerMode = RightTriggerMode::Tap;
+                if (handWatchAtUI[0])
+                    doOcclusion = !doOcclusion;
+                else if (handWatchAtUI[1])
+                    showOSK = !showOSK;
+                else if (handWatchAtUI[2])
+                    isCutActionShown = !isCutActionShown;
+                else if (isOverUI)
                 {
-                    mouseButtonDownR = false;
-                    mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
+                    // Preserve left-button dragging on interface elements.
+                    rightTriggerMode = RightTriggerMode::UiDrag;
+                    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
                 }
-
-                // Left Click
-                if (analogActionData.x > 0.25f && mouseButtonDownL == false)
+                else
                 {
-                    mouseButtonDownL = true;
-                    if (handWatchAtUI[0]) // occlusion
-                        doOcclusion = !doOcclusion;
-                    else if (handWatchAtUI[1]) // keyboard
-                        showOSK = !showOSK;
-                    else if (handWatchAtUI[2]) // menu swap
-                        isCutActionShown = !isCutActionShown;
-                    else
-                        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
-                }
-                else if (analogActionData.x <= 0.25f && mouseButtonDownL == true)
-                {
-                    mouseButtonDownL = false;
+                    // A world click must not hold the mouse-look button
+                    // while the VR pointer is being repositioned.
+                    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
                     mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
                 }
             }
